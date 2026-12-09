@@ -961,7 +961,7 @@ function pfRenderBar(onChange){
         ${monthChips ? '<span class="pf-mchips">'+monthChips+'</span>' : ''}
         <label class="mono" style="font-size:11px;color:#7c8493;">날짜</label>
         <input type="date" id="pfDatePick" value="${pfDateStr(pfSelectedDate)}" min="${minDate}" max="${maxDate}">
-        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-09a (품목별 생산실적: 유압단조/가공 구분)</span>` : ''}
+        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-09c (품목명 통합: LM'14MY)</span>` : ''}
       ` : `<span style="font-size:11.5px;color:#9aa3ad;">엑셀(제품별 시트·설비별 시트 형식 모두 가능)을 올리면 그 날짜의 실제 생산실적 기준으로 가동상태가 표시됩니다. 업로드하면 다른 기기에서도 이 실적이 보입니다.</span>`}
     </div>
   `;
@@ -2302,6 +2302,12 @@ function pfBuildingOf(q){
   const e = EQUIP.find(x=>x.qrid===q); if(e) return e.building;
   const c = Object.values(customEquipment||{}).find(x=>x.qrid===q); return c ? c.building : '기타';
 }
+// 품목명 표기 통일: 대소문자·띄어쓰기·특수문자(-, _, /, ' 등) 차이는 같은 품목으로 본다
+// 같은 품목인데 이름이 다르게 기록된 경우(철자 규칙으로 못 합치는 것) — 현장 확인된 것만 여기에 추가
+// (정규화한 이름 -> 대표 정규화 이름), 대표 표시 이름
+const PROD_ALIAS = {'LM14MY':'PIPEJOINTLM14MY'};
+const PROD_LABEL = {'PIPEJOINTLM14MY':"PIPE JOINT LM'14MY"};
+function pfProdKey(p){ let k = String(p).toUpperCase().replace(/[^0-9A-Z\u3131-\u318E\uAC00-\uD7A3]/g,''); if(!k) return pfSanKey(p); return PROD_ALIAS[k] || k; }
 function pfProductSummary(){
   const out = {};
   pfMonthKeys().forEach(k=>{
@@ -2309,14 +2315,15 @@ function pfProductSummary(){
       Object.values(days).forEach(x=>{
         ['day','night'].forEach(sh=>{
           Object.entries((x&&x[sh])||{}).forEach(([p,v])=>{
-            const pk = pfSanKey(p); const o = out[pk] = out[pk] || {key:pk, name:pfUnsanKey(p), day:0, night:0, hyd:0, mc:0, eq:new Set()};
+            const pk = pfProdKey(p); const o = out[pk] = out[pk] || {key:pk, name:pfUnsanKey(p), day:0, night:0, hyd:0, mc:0, eq:new Set(), vars:{}};
+            const vn = pfUnsanKey(p); o.vars[vn] = (o.vars[vn]||0) + v;
             o[sh] += v; o.eq.add(q); if(pfIsHydQ(q)) o.hyd += v; else o.mc += v;
           });
         });
       });
     });
   });
-  Object.values(out).forEach(o=>o.total = o.day+o.night);
+  Object.values(out).forEach(o=>{ o.total = o.day+o.night; const vs = Object.entries(o.vars).sort((a,b)=>b[1]-a[1]); o.name = PROD_LABEL[o.key] || vs[0][0]; o.variants = vs.map(x=>x[0]); });
   return out;
 }
 // per equipment daily qty of ONE product: {qrid:{day:[..], night:[..]}} aligned with dates
@@ -2328,7 +2335,7 @@ function pfProductSeries(pk, dates){
       const x = days[o.day]; if(!x) return;
       ['day','night'].forEach(sh=>{
         Object.entries(x[sh]||{}).forEach(([p,v])=>{
-          if(pfSanKey(p)!==pk) return;
+          if(pfProdKey(p)!==pk) return;
           const e = per[q] = per[q] || {day:new Array(dates.length).fill(0), night:new Array(dates.length).fill(0)};
           e[sh][i] += v;
         });
@@ -2376,7 +2383,7 @@ async function renderItemReport(main){
   const plistAll = Object.values(summ).sort((a,b)=>b.total-a.total || a.name.localeCompare(b.name));
   if(!plistAll.length){ body.innerHTML = '<div class="card" style="margin-top:16px;color:#7c8493;">품목 실적이 없습니다.</div>'; return; }
   const f = itemReportFilter.trim().toLowerCase();
-  const plist = plistAll.filter(o=>!f || o.name.toLowerCase().includes(f));
+  const plist = plistAll.filter(o=>!f || o.variants.some(v=>v.toLowerCase().includes(f)) || pfProdKey(o.name).includes(pfProdKey(f)||'\u0000'));
   if(itemReportProd && !summ[itemReportProd]) itemReportProd = null;
   const DAYC = '#e3a72f', NIGHTC = '#5a6cb0', HYDC = '#c8562d', MCC = '#2f7d6d';
   const first = dates[0].date, last = dates[dates.length-1].date;
@@ -2405,6 +2412,7 @@ async function renderItemReport(main){
     return `<div style="padding:10px 4px 14px;">
       <div class="card" style="padding:12px 14px;width:100%;max-width:none;box-sizing:border-box;">
         <div style="font-size:12px;font-weight:700;color:#4a5260;margin-bottom:6px;">${o.name} — 공정별 일별 생산수량 (주간+야간)</div>
+        ${o.variants.length>1?`<div style="font-size:11.5px;color:#7c8493;margin-bottom:6px;">같은 품목으로 합산한 표기: ${o.variants.map(v=>v.replace(/</g,'&lt;')+' ('+fmt(o.vars[v])+')').join(' · ')}</div>`:''}
         ${blk('🔨 유압단조',HYDC,hT,fmt(sum(hT))+'개',mxP)}
         ${blk('⚙ 가공',MCC,mT,fmt(sum(mT))+'개',mxP)}
         <div style="padding-left:94px;">${pfTrendAxis(pfSeriesArr(dates,hT))}</div>
@@ -2441,7 +2449,7 @@ async function renderItemReport(main){
       ${plist.length? plist.map(o=>{
         const open = o.key===itemReportProd, w = Math.max(2, o.total/mxAll*100);
         return `<div class="item-row" data-pk="${o.key.replace(/"/g,'&quot;')}" style="display:grid;grid-template-columns:minmax(150px,1.6fr) 110px 110px 110px minmax(120px,1.4fr) 56px;gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid #f0eee8;cursor:pointer;${open?'background:#fff7e6;':''}">
-          <div style="font-weight:700;font-size:13px;">${open?'▼':'▶'} ${o.name}</div>
+          <div style="font-weight:700;font-size:13px;">${open?'▼':'▶'} ${o.name}${o.variants.length>1?` <span title="${o.variants.join(' / ').replace(/"/g,'&quot;')}" style="font-weight:500;font-size:10.5px;color:#7c8493;background:#f0efea;border-radius:8px;padding:1px 6px;">표기 ${o.variants.length}종 통합</span>`:''}</div>
           <div style="text-align:right;font-size:13px;${o.hyd>0?'':'color:#c9c6bc;'}">${o.hyd>0?fmt(o.hyd):'-'}</div>
           <div style="text-align:right;font-size:13px;${o.mc>0?'':'color:#c9c6bc;'}">${o.mc>0?fmt(o.mc):'-'}</div>
           <div style="text-align:right;font-size:13px;font-weight:700;">${fmt(o.total)}</div>
@@ -2449,7 +2457,7 @@ async function renderItemReport(main){
           <div style="text-align:right;font-size:12px;color:#4a5260;">${o.eq.size}대</div></div>${open?`<div class="item-detail">${detailHtml(o)}</div>`:''}`;
       }).join('') : '<div style="padding:16px;color:#7c8493;font-size:13px;">검색 결과가 없습니다.</div>'}
     </div>
-    <p style="font-size:11.5px;color:#9aa3ad;margin-top:10px;">유압단조 = 엑셀 Process 칸이 HYD인 설비(S-HYD·M-HYD 등), 가공 = 그 외 모든 공정. 막대 = 그날 생산수량. 이전에 올린 파일은 공정 정보가 없어 설비번호(DHP)로 구분하며, 파일을 다시 올리면 Process 칸 기준으로 정확히 반영됩니다.</p>`;
+    <p style="font-size:11.5px;color:#9aa3ad;margin-top:10px;">유압단조 = 엑셀 Process 칸이 HYD인 설비(S-HYD·M-HYD 등), 가공 = 그 외 모든 공정. 막대 = 그날 생산수량. 대소문자·띄어쓰기·-,_ 등 표기만 다른 품목명은 같은 품목으로 합산합니다. 이전에 올린 파일은 공정 정보가 없어 설비번호(DHP)로 구분하며, 파일을 다시 올리면 Process 칸 기준으로 정확히 반영됩니다.</p>`;
   body.querySelectorAll('.item-row').forEach(r=>{
     r.onclick = ()=>{ const pk = r.getAttribute('data-pk'); itemReportProd = (itemReportProd===pk) ? null : pk; renderItemReport(main).then(()=>{ const el = document.querySelector('.item-row[data-pk="'+pk.replace(/"/g,'\\"')+'"]'); if(el && itemReportProd && el.scrollIntoView) el.scrollIntoView({block:'nearest'}); }); };
   });
@@ -2461,8 +2469,8 @@ async function exportItemReportExcel(plist, dates){
   const wb = new ExcelJS.Workbook();
   const hdr = ws=>{ ws.getRow(1).font = {bold:true}; ws.getRow(1).fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FFF0EFEA'}}; ws.views=[{state:'frozen', ySplit:1}]; };
   const w1 = wb.addWorksheet('전체 품목 요약');
-  w1.columns = [{header:'품목',width:30},{header:'유압단조 (개)',width:14},{header:'가공 (개)',width:12},{header:'합계 (개)',width:12},{header:'주간 (개)',width:12},{header:'야간 (개)',width:12},{header:'생산 설비 수 (대)',width:14},{header:'생산 설비',width:60}];
-  plist.forEach(o=>w1.addRow([o.name, Math.round(o.hyd), Math.round(o.mc), Math.round(o.total), Math.round(o.day), Math.round(o.night), o.eq.size, [...o.eq].sort().map(effectiveLabel).join(', ')]));
+  w1.columns = [{header:'품목',width:30},{header:'유압단조 (개)',width:14},{header:'가공 (개)',width:12},{header:'합계 (개)',width:12},{header:'주간 (개)',width:12},{header:'야간 (개)',width:12},{header:'생산 설비 수 (대)',width:14},{header:'생산 설비',width:60},{header:'통합된 표기',width:40}];
+  plist.forEach(o=>w1.addRow([o.name, Math.round(o.hyd), Math.round(o.mc), Math.round(o.total), Math.round(o.day), Math.round(o.night), o.eq.size, [...o.eq].sort().map(effectiveLabel).join(', '), o.variants.length>1?o.variants.join(' / '):'']));
   hdr(w1);
   // 품목 x 일자 (공정별)
   const w2 = wb.addWorksheet('품목별 일자별');
@@ -2594,7 +2602,7 @@ function xlBuildTrendReport(layouts){
   const prodRows = Object.values(psum).sort((a,b)=>b.total-a.total).map(o=>{
     let wD=0, wN=0, wT=0, activeShifts=0;
     const eqs = [...o.eq].map(q=>{
-      const x = info[q]; let tq = 0; Object.entries(x.prod).forEach(([p,v])=>{ if(pfSanKey(p)===o.key) tq += v.day+v.night; });
+      const x = info[q]; let tq = 0; Object.entries(x.prod).forEach(([p,v])=>{ if(pfProdKey(p)===o.key) tq += v.day+v.night; });
       return {x, tq};
     }).sort((a,b)=>b.tq-a.tq);
     eqs.forEach(({x,tq})=>{ wD += x.t.dRate*tq; wN += x.t.nRate*tq; wT += tq; });
