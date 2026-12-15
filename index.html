@@ -656,26 +656,31 @@ function pfIsEquipFormat(wb){
   let n = 0;
   wb.SheetNames.forEach(name=>{
     const ws = wb.Sheets[name]; if(!ws) return;
-    const a3 = ws['A3'] && String(ws['A3'].v||'').trim().toLowerCase();
-    const b3 = ws['B3'] && String(ws['B3'].v||'').trim().toLowerCase();
-    if(a3==='item' && b3==='shift') n++;
+    if(pfEqOffset(ws)>=0) n++;
   });
   return n >= 10;
 }
+// Equipment sheets: old layout has 'Item','Shift' in A3:B3; Rev.5 (Dec 2026) inserted 'Customer','Part No.' first -> 'Item','Shift' in C3:D3. Returns the column offset (0 or 2) or -1 if not an equipment sheet.
+function pfEqOffset(ws){
+  for(const o of [0,2]){
+    const a = ws[XLSX.utils.encode_cell({r:2,c:o})], b = ws[XLSX.utils.encode_cell({r:2,c:o+1})];
+    if(a && b && String(a.v||'').trim().toLowerCase()==='item' && String(b.v||'').trim().toLowerCase()==='shift') return o;
+  }
+  return -1;
+}
+const PF_PROC_RENAME = {'DH-CL-96':{'CNC #10,20':'Thread rolling CNC #20'}, 'DH-CL-36':{'CNC #10,20':'CNC #20-3'}, 'DH-CL-236':{'CNC #10,20':'CNC #20-3'}}; // Rev.5(2026-12) renamed these processes without changing the operation -> keep the Oct/Nov name so months line up
 function pfParseEquipWorkbook(wb){
   const list = pfEquipTokens();
   const records = []; const unmatched = {}; const seen = new Set(); const hydQ = new Set(); const procAgg = {};
   wb.SheetNames.forEach(name=>{
     const ws = wb.Sheets[name]; if(!ws || !ws['!ref']) return;
-    const a3 = ws['A3'] && String(ws['A3'].v||'').trim().toLowerCase();
-    const b3 = ws['B3'] && String(ws['B3'].v||'').trim().toLowerCase();
-    if(a3!=='item' || b3!=='shift') return;
+    const O = pfEqOffset(ws); if(O<0) return;
     const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
     if(rows.length < 5) return;
     const dayCols = {};
     (rows[2]||[]).forEach((v,ci)=>{
       const d = typeof v==='number' ? v : parseInt(v,10);
-      if(ci>=8 && Number.isInteger(d) && d>=1 && d<=31 && dayCols[d]===undefined) dayCols[d]=ci;
+      if(ci>=8+O && Number.isInteger(d) && d>=1 && d<=31 && dayCols[d]===undefined) dayCols[d]=ci;
     });
     if(!Object.keys(dayCols).length) return;
     const qrid = pfSheetToQrid(name.trim(), list);
@@ -687,9 +692,10 @@ function pfParseEquipWorkbook(wb){
       for(let ci=0; ci<6 && !isOp; ci++){ const t = r[ci]; if(typeof t==='string' && /^\s*ope[a-z]*at[eo]r\s*$/i.test(t)) isOp = true; }
       if(!isOp) continue;
       const q = rows[ri+1]; if(!q) continue;
-      const item = String(q[0]==null?'':q[0]).replace(/\s+/g,' ').trim();
-      const shift = String(q[1]||'').trim().toLowerCase()==='night' ? 'night' : 'day';
-      const procName = String(q[2]==null?'':q[2]).replace(/\s+/g,' ').trim() || '(공정 미기재)';
+      const item = String(q[O]==null?'':q[O]).replace(/\s+/g,' ').trim();
+      const shift = String(q[O+1]||'').trim().toLowerCase()==='night' ? 'night' : 'day';
+      let procName = String(q[O+2]==null?'':q[O+2]).replace(/\s+/g,' ').trim() || '(공정 미기재)';
+      { const rn = PF_PROC_RENAME[name.trim()]; if(rn && rn[procName]) procName = rn[procName]; }
       if(qrid && /hyd/i.test(procName)) hydQ.add(qrid);
       Object.entries(dayCols).forEach(([day,ci])=>{
         const v = q[ci];

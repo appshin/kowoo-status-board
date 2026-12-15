@@ -273,6 +273,7 @@ function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg
   }
 
   /* ---------- 생산실적 ---------- */
+  const PROC_RENAME = {'DH-CL-96':{'CNC #10,20':'Thread rolling CNC #20'}, 'DH-CL-36':{'CNC #10,20':'CNC #20-3'}, 'DH-CL-236':{'CNC #10,20':'CNC #20-3'}}; // Rev.5(2026-12) renamed these processes without changing the operation -> keep the Oct/Nov name so months line up
   const PROD_SKIP = /^(F[123]\.|생산 종합 현황|생산현황|[123]\.(Press|CNC|HYD)|Item Data)/;
   function parseProductivity(wb) {
     let month = null;
@@ -287,17 +288,19 @@ function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg
       for (let i = 1; i < R.length; i++) {
         const it = R[i];
         if (!it || it.length < 40) continue;
-        if (!/qty/i.test(s(it[6])) || !/net/i.test(s(it[3]))) continue;
+        // 열 오프셋: 기존 양식(품목이 A열)=0, Rev.5 양식(고객사·Part No. 열이 앞에 추가)=2
+        const o = (/qty/i.test(s(it[6])) && /net/i.test(s(it[3]))) ? 0 : ((/qty/i.test(s(it[8])) && /net/i.test(s(it[5]))) ? 2 : -1);
+        if (o < 0) continue;
         const op = R[i - 1] || [];
         const find = (col, re) => { for (let k = i; k < Math.min(i + 9, R.length); k++) { if (R[k] && re.test(s(R[k][col]))) return R[k]; } return null; };
-        const cap = find(6, /^capa/i), hrs = find(5, /^working hours/i), ng = find(6, /^ng p/i);
-        const eff = R[i + 2] && isNum(R[i + 2][4]) ? R[i + 2][4] : null; // Work Efficiency 행
+        const cap = find(6 + o, /^capa/i), hrs = find(5 + o, /^working hours/i), ng = find(6 + o, /^ng p/i);
+        const eff = R[i + 2] && isNum(R[i + 2][4 + o]) ? R[i + 2][4 + o] : null; // Work Efficiency 행
         for (let d = 0; d < 31; d++) {
-          const c = 8 + d, q = it[c], h = hrs ? hrs[c] : null;
+          const c = 8 + o + d, q = it[c], h = hrs ? hrs[c] : null;
           if ((isNum(q) && q > 0) || (isNum(h) && h > 0)) {
             recs.push({
               month: month ? ymd(month).slice(0, 7) : '', bldg, machine: name,
-              item: s(it[0]), shift: s(it[1]), process: s(it[2]), netct: isNum(it[4]) ? it[4] : null, eff,
+              item: s(it[o]), partNo: o ? s(it[1]) : '', shift: s(it[o + 1]), process: ((PROC_RENAME[name] || {})[s(it[o + 2])]) || s(it[o + 2]), netct: isNum(it[4 + o]) ? it[4 + o] : null, eff,
               day: d + 1, date: month ? addDays(month, d) : null, operator: s(op[c]),
               qty: n(q), hours: n(h), capa: cap ? n(cap[c]) : 0, ng: ng ? n(ng[c]) : 0
             });
