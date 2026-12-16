@@ -200,6 +200,15 @@ button.btn.small{padding:6px 11px;font-size:12px;}
 .layout-marker.tt-left .layout-tooltip{left:auto;right:0;transform:none;}
 .layout-marker.tt-right .layout-tooltip{left:0;transform:none;}
 .layout-marker:hover .layout-tooltip{opacity:1;}
+.layout-badge{position:absolute;transform:translate(-50%,19px);z-index:3;pointer-events:none;text-align:center;line-height:1.15;white-space:nowrap;}
+.layout-badge .lb-rate{display:inline-block;font-family:'IBM Plex Mono',monospace;font-weight:700;font-size:10px;color:#fff;border-radius:4px;padding:0 4px;box-shadow:0 1px 2px rgba(0,0,0,.35);}
+.layout-badge .lb-idle{display:block;margin-top:1px;font-weight:700;font-size:9.5px;color:#fff;background:#d5453a;border-radius:4px;padding:0 3px;box-shadow:0 1px 2px rgba(0,0,0,.35);}
+.layout-badge .lb-run{display:block;margin-top:1px;font-weight:700;font-size:9px;color:#1f7a45;background:rgba(255,255,255,.9);border-radius:4px;padding:0 3px;}
+.lp-bar{background:#fff;border:1px solid #e3e1da;border-radius:10px;padding:8px 12px;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;}
+.lp-bar button.lp-chip{border:1px solid #d7d4cb;background:#fff;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;}
+.lp-bar button.lp-chip.on{background:#1f2430;color:#fff;border-color:#1f2430;}
+.lp-bar input[type=date]{font-size:12px;padding:2px 4px;border:1px solid #d7d4cb;border-radius:6px;}
+
 .prod-modal-backdrop{position:fixed;inset:0;background:rgba(20,22,28,.55);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;}
 .prod-modal{background:#fff;border-radius:14px;max-width:420px;width:100%;max-height:80vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);}
 .prod-modal-head{padding:18px 20px 12px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:flex-start;}
@@ -975,7 +984,7 @@ function pfRenderBar(onChange){
         ${monthChips ? '<span class="pf-mchips">'+monthChips+'</span>' : ''}
         <label class="mono" style="font-size:11px;color:#7c8493;">날짜</label>
         <input type="date" id="pfDatePick" value="${pfDateStr(pfSelectedDate)}" min="${minDate}" max="${maxDate}">
-        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-09d (품목별 공정별 표시)</span>` : ''}
+        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-16a (배치도 기간 분석 표시)</span>` : ''}
       ` : `<span style="font-size:11.5px;color:#9aa3ad;">엑셀(제품별 시트·설비별 시트 형식 모두 가능)을 올리면 그 날짜의 실제 생산실적 기준으로 가동상태가 표시됩니다. 업로드하면 다른 기기에서도 이 실적이 보입니다.</span>`}
     </div>
   `;
@@ -1408,6 +1417,7 @@ async function renderDash(main){
   }
 
   statusCache = await loadAllStatus();
+  renderPerBar();
   paint();
 
   // live updates via Firebase listener (replaces polling)
@@ -1426,10 +1436,44 @@ let labelUnsub = null;
 let layoutTab = 'F1';
 let editMode = false;
 let layoutZoom = 1;
+
+// ---- 배치도 기간 분석: 선택한 기간의 생산실적으로 가동률·연속 비가동일을 설비 옆에 표시 ----
+let layoutPer = (function(){ try{ const o = JSON.parse(localStorage.getItem('kowoo_layout_per')||'null'); if(o && o.mode) return o; }catch(e){} return {mode:'14', from:'', to:'', show:true}; })();
+function layoutPerSave(){ try{ localStorage.setItem('kowoo_layout_per', JSON.stringify(layoutPer)); }catch(e){} }
+function layoutPeriodDates(){
+  const all = pfAllDates(); if(!all.length) return [];
+  const m = layoutPer.mode;
+  if(m==='all') return all;
+  if(m==='custom'){
+    const f = layoutPer.from ? new Date(layoutPer.from+'T00:00:00') : null, t = layoutPer.to ? new Date(layoutPer.to+'T00:00:00') : null;
+    return all.filter(o=>(!f || o.date>=f) && (!t || o.date<=t));
+  }
+  const n = parseInt(m)||14; return all.slice(-n);
+}
+function layoutPerBadge(t){
+  if(!t || !t.total) return '';
+  const pct = Math.round(t.rate*100), col = pfRateColor(t.rate);
+  let l2 = '';
+  if(t.streak>=t.total) l2 = `<span class="lb-idle">전 기간 비가동</span>`;
+  else if(t.streak>0) l2 = `<span class="lb-idle">${t.streak}일째 비가동</span>`;
+  else l2 = `<span class="lb-run">가동중</span>`;
+  return `<span class="lb-rate" style="background:${col};">${pct}%</span>${l2}`;
+}
+function layoutPerTip(t, dates){
+  if(!t || !t.total) return '';
+  const a = dates[0].date, b = dates[dates.length-1].date;
+  let s = `<br><span style="color:#ffd699;">${pfMD(a)}~${pfMD(b)} 가동 ${t.active}/${t.total}일 (${Math.round(t.rate*100)}%)</span>`;
+  s += ` · 주간 ${t.dAct}일 / 야간 ${t.nAct}일`;
+  if(t.streak>=t.total) s += `<br><span style="color:#ff9c93;">기간 내 실적 없음 (전 기간 비가동)</span>`;
+  else if(t.streak>0) s += `<br><span style="color:#ff9c93;">${t.streak}일째 비가동 (최근 가동 ${t.lastActive? pfMD(t.lastActive):'-'})</span>`;
+  else s += `<br><span style="color:#9be0b4;">기간 마지막 날까지 가동 중</span>`;
+  return s;
+}
 async function renderLayoutMap(main){
   main.innerHTML = `
     <div id="pfBarWrap2"></div>
     <div class="legend" id="legend2"></div>
+    <div id="layoutPerBar"></div>
     <div class="toolbar" style="margin-bottom:0;">
       <div class="tabs" id="layoutTabs" style="margin-bottom:0;"></div>
       <div class="zoom-controls">
@@ -1481,6 +1525,31 @@ async function renderLayoutMap(main){
     if(pctEl) pctEl.textContent = Math.round(layoutZoom*100) + '%';
   }
 
+  function renderPerBar(){
+    const el = document.getElementById('layoutPerBar'); if(!el) return;
+    if(!pfActive){ el.innerHTML=''; return; }
+    const all = pfAllDates(); if(!all.length){ el.innerHTML=''; return; }
+    const ds = layoutPeriodDates();
+    const lo = pfDateStr(all[0].date), hi = pfDateStr(all[all.length-1].date);
+    const info = ds.length ? `${pfDateStr(ds[0].date)} ~ ${pfDateStr(ds[ds.length-1].date)} (${ds.length}일)` : '선택한 기간에 실적 데이터가 없습니다';
+    const chip = (m,t)=>`<button type="button" class="lp-chip ${layoutPer.mode===m?'on':''}" data-m="${m}">${t}</button>`;
+    el.innerHTML = `<div class="lp-bar">
+      <b>📊 기간 분석</b>
+      ${chip('7','최근 7일')}${chip('14','14일')}${chip('30','30일')}${chip('all','전체')}
+      <span style="color:#7c8493;">직접 선택</span>
+      <input type="date" id="lpFrom" value="${layoutPer.from||pfDateStr(ds[0]?ds[0].date:all[0].date)}" min="${lo}" max="${hi}">
+      <span>~</span>
+      <input type="date" id="lpTo" value="${layoutPer.to||pfDateStr(ds.length?ds[ds.length-1].date:all[all.length-1].date)}" min="${lo}" max="${hi}">
+      <label style="display:flex;align-items:center;gap:4px;margin-left:6px;cursor:pointer;"><input type="checkbox" id="lpShow" ${layoutPer.show?'checked':''}> 설비 옆에 표시</label>
+      <span style="margin-left:auto;color:#7c8493;">기간 ${info} · 가동률 = 실적 있는 날 ÷ 기간 일수 · <span style="color:#3f9d5e;font-weight:700;">80%↑</span> <span style="color:#e8892f;font-weight:700;">50%↑</span> <span style="color:#d5453a;font-weight:700;">50%↓</span></span>
+    </div>`;
+    el.querySelectorAll('.lp-chip').forEach(b=>b.onclick=()=>{ layoutPer.mode=b.dataset.m; layoutPer.from=''; layoutPer.to=''; layoutPerSave(); renderPerBar(); paint(); });
+    const fi=el.querySelector('#lpFrom'), ti=el.querySelector('#lpTo');
+    const onDate=()=>{ layoutPer.mode='custom'; layoutPer.from=fi.value; layoutPer.to=ti.value; layoutPerSave(); renderPerBar(); paint(); };
+    fi.onchange=onDate; ti.onchange=onDate;
+    el.querySelector('#lpShow').onchange=(e)=>{ layoutPer.show=e.target.checked; layoutPerSave(); paint(); };
+  }
+
   function paint(){
     const body = document.getElementById('layoutBody');
     if(!body) return;
@@ -1490,6 +1559,8 @@ async function renderLayoutMap(main){
       .filter(([k,v])=>v.building===layoutTab)
       .map(([k,v])=>({recordKey:k, ...v}));
 
+    const perDates = (pfActive && layoutPer.show) ? layoutPeriodDates() : [];
+    const perStat = {}; if(perDates.length) items.forEach(e=>{ perStat[e.qrid] = pfTrend(e.qrid, perDates); });
     body.innerHTML = `
       <div class="layout-scroll" id="layoutScroll">
       <div class="layout-wrap" id="layoutImgWrap" style="transform:scale(${layoutZoom});">
@@ -1506,9 +1577,10 @@ async function renderLayoutMap(main){
           const qtyLine = (status==='run' || status==='live') && cs.qty ? ` · ${fmt(cs.qty)}개` : '';
           return `<div class="layout-marker ${status} ${stale?'stale':''} ${editMode?'editable':''}" style="left:${c.x}%;top:${c.y}%;" data-key="${e.qrid}" data-kind="builtin">
             <span class="marker-label">${shortLabel(dispLabel)}</span>
-            <div class="layout-tooltip">${dispLabel} · ${cs.product || label}${qtyLine}${pfOpsTip(cs)}${pfIdleTip(e.qrid, cs)}${stale?' ⚠':''}${prodLine}</div>
+            <div class="layout-tooltip">${dispLabel} · ${cs.product || label}${qtyLine}${pfOpsTip(cs)}${pfIdleTip(e.qrid, cs)}${perDates.length?layoutPerTip(perStat[e.qrid], perDates):''}${stale?' ⚠':''}${prodLine}</div>
           </div>`;
         }).join('')}
+        ${perDates.length ? items.map(e=>{ const c = effectiveCoords(e.qrid); const b = layoutPerBadge(perStat[e.qrid]); return b ? `<div class="layout-badge" style="left:${c.x}%;top:${c.y}%;">${b}</div>` : ''; }).join('') : ''}
         ${customItems.map(e=>{
           const cs = combinedStatus(e.qrid);
           const status = cs.status;
