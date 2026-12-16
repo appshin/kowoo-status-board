@@ -984,7 +984,7 @@ function pfRenderBar(onChange){
         ${monthChips ? '<span class="pf-mchips">'+monthChips+'</span>' : ''}
         <label class="mono" style="font-size:11px;color:#7c8493;">날짜</label>
         <input type="date" id="pfDatePick" value="${pfDateStr(pfSelectedDate)}" min="${minDate}" max="${maxDate}">
-        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-16a (배치도 기간 분석 표시)</span>` : ''}
+        ${pfUploadedAt ? `<span style="width:100%;font-size:11px;color:#9aa3ad;">${pfUploadedBy? pfUploadedBy+' · ':''}${pfUploadedWhen()}에 업로드됨 — 모든 기기에서 공유됩니다 · 앱 버전 2026-12-16b (배치도 기간 분석 표시)</span>` : ''}
       ` : `<span style="font-size:11.5px;color:#9aa3ad;">엑셀(제품별 시트·설비별 시트 형식 모두 가능)을 올리면 그 날짜의 실제 생산실적 기준으로 가동상태가 표시됩니다. 업로드하면 다른 기기에서도 이 실적이 보입니다.</span>`}
     </div>
   `;
@@ -1417,7 +1417,6 @@ async function renderDash(main){
   }
 
   statusCache = await loadAllStatus();
-  renderPerBar();
   paint();
 
   // live updates via Firebase listener (replaces polling)
@@ -1717,6 +1716,7 @@ async function renderLayoutMap(main){
   }
 
   statusCache = await loadAllStatus();
+  renderPerBar();
   paint();
 
   if(layoutUnsub) layoutUnsub();
